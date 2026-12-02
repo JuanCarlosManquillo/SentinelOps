@@ -6,7 +6,7 @@ Este modulo solo usa la biblioteca estándar.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import IntEnum, StrEnum
@@ -111,6 +111,31 @@ class Deployment:
     service: str
     version: str
     deployed_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ServiceDependencies:
+    """Grafo dirigido: cada servicio con los servicios de los que depende (RF-08).
+
+    Sirve para correlacionar fallos entre servicios relacionados y, mas adelante,
+    para la regla de "caida de dependencia".
+    """
+
+    depends_on: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+    @classmethod
+    def from_map(cls, raw: Mapping[str, Sequence[str]]) -> ServiceDependencies:
+        # Normaliza listas a frozenset para que el objeto sea inmutable y hashable.
+        return cls({service: frozenset(deps) for service, deps in raw.items()})
+
+    def dependencies_of(self, service: str) -> frozenset[str]:
+        return self.depends_on.get(service, frozenset())
+
+    def related(self, a: str, b: str) -> bool:
+        # Relacion NO dirigida: para correlacionar basta que uno dependa del otro.
+        if a == b:
+            return True
+        return b in self.dependencies_of(a) or a in self.dependencies_of(b)
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,18 +10,21 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from datetime import timedelta
 
-from sentinelops.domain.models import Anomaly, Incident, IncidentStatus
+from sentinelops.domain.models import Anomaly, Incident, IncidentStatus, ServiceDependencies
 
 
 def correlate(
     anomalies: Iterable[Anomaly],
     open_incidents: Sequence[Incident],
     gap: timedelta = timedelta(minutes=10),
+    dependencies: ServiceDependencies | None = None,
 ) -> list[Incident]:
     """Devuelve la lista completa de incidentes (los existentes actualizados y los nuevos)."""
+    # Sin mapa: se comporta como antes (solo une anomalias del mismo servicio).
+    deps = dependencies if dependencies is not None else ServiceDependencies()
     incidents = list(open_incidents)
     for anomaly in sorted(anomalies, key=lambda a: (a.window.start, a.service, a.signal)):
-        index = _find_match(incidents, anomaly, gap)
+        index = _find_match(incidents, anomaly, gap, deps)
         if index is None:
             incidents.append(Incident.open_from(anomaly))
         else:
@@ -29,12 +32,18 @@ def correlate(
     return incidents
 
 
-def _find_match(incidents: Sequence[Incident], anomaly: Anomaly, gap: timedelta) -> int | None:
+def _find_match(
+    incidents: Sequence[Incident],
+    anomaly: Anomaly,
+    gap: timedelta,
+    dependencies: ServiceDependencies,
+) -> int | None:
     for index, incident in enumerate(incidents):
         if incident.status is IncidentStatus.RESOLVED:
             continue
-        same_service = anomaly.service in incident.services
+        # Une si es el mismo servicio o uno dependiente del otro (related cubre ambos).
+        related = any(dependencies.related(anomaly.service, s) for s in incident.services)
         close_in_time = anomaly.window.start - incident.last_seen_at <= gap
-        if same_service and close_in_time:
+        if related and close_in_time:
             return index
     return None

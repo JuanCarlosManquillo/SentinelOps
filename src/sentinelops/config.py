@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     # Correlación y diagnóstico
     correlation_gap_seconds: int = 600
     deployment_lookback_seconds: int = 1800
+    # Mapa de dependencias servicio -> servicios de los que depende (RF-08).
+    # Vacio por defecto: declarar dependencias falsas provocaria correlaciones
+    # espurias sobre datos sin propagacion real. Se declara la topologia propia
+    # con SENTINELOPS_SERVICE_DEPENDENCIES (JSON), p. ej. {"checkout": ["payments"]}.
+    service_dependencies: dict[str, list[str]] = {}
 
     # CORS cerrado por defecto
     cors_origins: list[str] = []
