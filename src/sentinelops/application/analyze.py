@@ -53,6 +53,8 @@ def analyze_window(
         anomalies, open_incidents, pipeline.correlation_gap, pipeline.dependencies
     )
     lookup = events_by_id if events_by_id is not None else {e.event_id: e for e in events}
-    context = DiagnosisContext(deployments=deployments, events_by_id=lookup)
+    context = DiagnosisContext(
+        deployments=deployments, events_by_id=lookup, dependencies=pipeline.dependencies
+    )
     diagnosed = [diagnose(i, context, pipeline.rules) for i in incidents]
     return WindowAnalysis(window, anomalies, diagnosed)

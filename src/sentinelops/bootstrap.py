@@ -8,7 +8,12 @@ from sentinelops.application.analyze import Pipeline
 from sentinelops.config import Settings
 from sentinelops.detection.statistical import EwmaDetector, RobustZScoreDetector
 from sentinelops.detection.threshold import ThresholdDetector
-from sentinelops.diagnosis.rules import ErrorSpikeRule, RecentDeploymentRule
+from sentinelops.diagnosis.rules import (
+    DependencyDownRule,
+    ErrorSpikeRule,
+    RecentDeploymentRule,
+    SaturationRule,
+)
 from sentinelops.domain.models import ServiceDependencies
 
 
@@ -33,7 +38,8 @@ def build_pipeline(settings: Settings) -> Pipeline:
         rules=[
             RecentDeploymentRule(lookback=timedelta(seconds=settings.deployment_lookback_seconds)),
             ErrorSpikeRule(),
-            # Semana 3: DependencyDownRule(), SaturationRule()
+            DependencyDownRule(),
+            SaturationRule(),
         ],
         correlation_gap=timedelta(seconds=settings.correlation_gap_seconds),
         dependencies=ServiceDependencies.from_map(settings.service_dependencies),

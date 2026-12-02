@@ -3,8 +3,20 @@ from __future__ import annotations
 from datetime import timedelta
 
 from sentinelops.correlation.correlator import correlate
-from sentinelops.diagnosis.rules import ErrorSpikeRule, RecentDeploymentRule, diagnose
-from sentinelops.domain.models import Deployment, IncidentStatus, ServiceDependencies
+from sentinelops.diagnosis.rules import (
+    DependencyDownRule,
+    ErrorSpikeRule,
+    RecentDeploymentRule,
+    SaturationRule,
+    diagnose,
+)
+from sentinelops.domain.models import (
+    Anomaly,
+    Deployment,
+    IncidentStatus,
+    ServiceDependencies,
+    TimeWindow,
+)
 from sentinelops.domain.ports import DiagnosisContext
 from tests.factories import T0, make_anomaly, make_event
 
@@ -87,3 +99,46 @@ class TestDiagnosis:
         known = set(ctx.events_by_id) | {"deployment:checkout:v9"}
         for hypothesis in diagnosed.hypotheses:
             assert set(hypothesis.evidence) <= known
+
+
+class TestDependencyDownRule:
+    DEPS = ServiceDependencies.from_map({"checkout": ["payments"]})
+
+    def test_blames_the_failing_dependency(self) -> None:
+        # Incidente que abarca checkout y su dependencia payments -> culpa a payments.
+        anomalies = [make_anomaly("checkout", minute=0), make_anomaly("payments", minute=1)]
+        [incident] = correlate(anomalies, [], dependencies=self.DEPS)
+        ctx = DiagnosisContext(dependencies=self.DEPS)
+        hypothesis = DependencyDownRule().evaluate(incident, ctx)
+        assert hypothesis is not None
+        assert "payments" in hypothesis.cause
+        assert hypothesis.evidence
+
+    def test_without_map_returns_none(self) -> None:
+        [incident] = correlate([make_anomaly("checkout")], [])
+        assert DependencyDownRule().evaluate(incident, DiagnosisContext()) is None
+
+
+class TestSaturationRule:
+    def _latency_anomaly(self) -> Anomaly:
+        return Anomaly(
+            service="checkout",
+            detector="ewma",
+            signal="latency_ewma",
+            window=TimeWindow.starting_at(T0, 60),
+            score=3.0,
+            observed=1800.0,
+            expected=120.0,
+            evidence_ids=("lat-1",),
+        )
+
+    def test_errors_and_latency_together_flag_saturation(self) -> None:
+        # Mismo servicio con error_rate Y latencia alta a la vez -> saturacion.
+        [incident] = correlate([make_anomaly("checkout", minute=0), self._latency_anomaly()], [])
+        hypothesis = SaturationRule().evaluate(incident, DiagnosisContext())
+        assert hypothesis is not None
+        assert "checkout" in hypothesis.cause
+
+    def test_only_errors_is_not_saturation(self) -> None:
+        [incident] = correlate([make_anomaly("checkout")], [])
+        assert SaturationRule().evaluate(incident, DiagnosisContext()) is None

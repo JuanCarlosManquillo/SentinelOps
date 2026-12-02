@@ -6,7 +6,7 @@ Nunca se inventa una causa sin eventos que la respalden.
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -80,6 +80,73 @@ class ErrorSpikeRule:
             rule=self.name,
             recommendation="Revisar la salud de las dependencias y los logs de esas peticiones.",
         )
+
+
+@dataclass(frozen=True, slots=True)
+class DependencyDownRule:
+    """Si el incidente abarca un servicio y una dependencia suya, culpa a la dependencia.
+
+    Depende de que la correlacion (RF-08) haya unido ambos servicios en un incidente.
+    """
+
+    name: str = "dependency_down"
+
+    def evaluate(self, incident: Incident, context: DiagnosisContext) -> Hypothesis | None:
+        services = incident.services
+        deps = context.dependencies
+        # Un servicio del incidente es sospechoso si otro del incidente depende de el.
+        for suspect in sorted(services):
+            dependents = sorted(s for s in services if suspect in deps.dependencies_of(s))
+            if not dependents:
+                continue
+            evidence = tuple(
+                dict.fromkeys(
+                    eid
+                    for anomaly in incident.anomalies
+                    if anomaly.service == suspect
+                    for eid in anomaly.evidence_ids
+                )
+            )[:10]
+            if not evidence:
+                continue  # sin evidencias no se puede afirmar nada (RF-10)
+            return Hypothesis(
+                cause=f"La dependencia {suspect} esta fallando y afecta a {', '.join(dependents)}",
+                confidence=Confidence(0.75),
+                evidence=evidence,
+                rule=self.name,
+                recommendation=f"Revisar la salud de {suspect} y sus propias dependencias.",
+            )
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class SaturationRule:
+    """Errores y latencia alta a la vez en un servicio sugieren saturacion de recursos."""
+
+    name: str = "saturation"
+
+    def evaluate(self, incident: Incident, context: DiagnosisContext) -> Hypothesis | None:
+        signals: dict[str, set[str]] = defaultdict(set)
+        evidence_by_service: dict[str, list[str]] = defaultdict(list)
+        for anomaly in incident.anomalies:
+            signals[anomaly.service].add(anomaly.signal)
+            evidence_by_service[anomaly.service].extend(anomaly.evidence_ids)
+        for service in sorted(signals):
+            has_errors = "error_rate" in signals[service]
+            has_latency = any(s.startswith("latency") for s in signals[service])
+            if not (has_errors and has_latency):
+                continue
+            evidence = tuple(dict.fromkeys(evidence_by_service[service]))[:10]
+            if not evidence:
+                continue
+            return Hypothesis(
+                cause=f"Posible saturacion de {service}: errores y latencia alta a la vez",
+                confidence=Confidence(0.6),
+                evidence=evidence,
+                rule=self.name,
+                recommendation="Revisar CPU, memoria y conexiones; escalar o aliviar la carga.",
+            )
+        return None
 
 
 def diagnose(
