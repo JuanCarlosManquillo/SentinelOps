@@ -16,6 +16,7 @@ from sentinelops.domain.models import (
     Event,
     Hypothesis,
     Incident,
+    ServiceDependencies,
     TimeWindow,
 )
 
@@ -51,6 +52,8 @@ class DiagnosisContext:
 
     deployments: Sequence[Deployment] = ()
     events_by_id: dict[str, Event] = field(default_factory=dict)
+    # Topologia de servicios para la regla de "caida de dependencia" (RF-10).
+    dependencies: ServiceDependencies = field(default_factory=ServiceDependencies)
 
 
 class DiagnosisRule(Protocol):
