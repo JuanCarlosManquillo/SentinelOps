@@ -154,3 +154,17 @@ class IncidentPatchIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: Literal["open", "investigating", "resolved"]
+
+
+class TimelineEntryOut(BaseModel):
+    """Una entrada de la linea de tiempo del incidente (RF-09)."""
+
+    at: datetime
+    kind: Literal["event", "anomaly", "deployment", "status_change"]
+    summary: str
+    detail: dict[str, AttributeValue] = Field(default_factory=dict)
+
+
+class TimelineOut(BaseModel):
+    incident_id: uuid.UUID
+    entries: list[TimelineEntryOut]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -18,9 +18,16 @@ from sentinelops.api.schemas import (
     IncidentOut,
     IncidentPatchIn,
     IncidentSummaryOut,
+    TimelineEntryOut,
+    TimelineOut,
 )
-from sentinelops.persistence.models import HypothesisRow, IncidentRow
-from sentinelops.persistence.repositories import SqlIncidentRepository
+from sentinelops.domain.models import Anomaly, Deployment, Event
+from sentinelops.persistence.models import HypothesisRow, IncidentRow, IncidentStatusChangeRow
+from sentinelops.persistence.repositories import (
+    SqlDeploymentRepository,
+    SqlEventRepository,
+    SqlIncidentRepository,
+)
 
 router = APIRouter(prefix="/api/v1/incidents", tags=["incidents"])
 
@@ -135,3 +142,100 @@ async def list_incidents(
     # Si vino uno de mas, hay pagina siguiente: el cursor apunta al ultimo de ESTA pagina.
     next_cursor = _encode_cursor(rows[limit - 1]) if len(rows) > limit else None
     return IncidentListOut(items=[_to_summary(r) for r in rows[:limit]], next_cursor=next_cursor)
+
+
+def _aware(value: datetime) -> datetime:
+    # SQLite devuelve fechas sin zona; las tratamos como UTC para poder ordenarlas.
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _timeline_entries(
+    anomalies: list[Anomaly],
+    events: list[Event],
+    deployments: list[Deployment],
+    status_changes: list[IncidentStatusChangeRow],
+) -> list[TimelineEntryOut]:
+    entries: list[TimelineEntryOut] = []
+    for event in events:
+        entries.append(
+            TimelineEntryOut(
+                at=event.occurred_at,
+                kind="event",
+                summary=f"{event.service}: {event.message}"[:120],
+                detail={
+                    "service": event.service,
+                    "http_status": event.http_status,
+                    "latency_ms": event.latency_ms,
+                },
+            )
+        )
+    for anomaly in anomalies:
+        entries.append(
+            TimelineEntryOut(
+                at=anomaly.window.start,
+                kind="anomaly",
+                summary=f"{anomaly.service}: {anomaly.signal} (score {anomaly.score:.1f})",
+                detail={
+                    "service": anomaly.service,
+                    "detector": anomaly.detector,
+                    "signal": anomaly.signal,
+                    "observed": round(anomaly.observed, 2),
+                    "expected": round(anomaly.expected, 2),
+                },
+            )
+        )
+    for deployment in deployments:
+        entries.append(
+            TimelineEntryOut(
+                at=deployment.deployed_at,
+                kind="deployment",
+                summary=f"Despliegue {deployment.version} de {deployment.service}",
+                detail={"service": deployment.service, "version": deployment.version},
+            )
+        )
+    for change in status_changes:
+        entries.append(
+            TimelineEntryOut(
+                at=_aware(change.changed_at),
+                kind="status_change",
+                summary=f"{change.from_status or 'nuevo'} -> {change.to_status}",
+                detail={"from": change.from_status, "to": change.to_status},
+            )
+        )
+    # Orden cronologico; el tipo desempata para una salida estable.
+    entries.sort(key=lambda entry: (entry.at, entry.kind))
+    return entries
+
+
+@router.get(
+    "/{incident_id}/timeline",
+    response_model=TimelineOut,
+    summary="Linea de tiempo de un incidente",
+    description="Eventos de evidencia, anomalias, despliegues y cambios de estado, "
+    "en orden cronologico (RF-09).",
+    responses={401: {}, 403: {}, 404: {"description": "No existe el incidente."}},
+)
+async def get_timeline(
+    incident_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_scope("incidents:read"))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> TimelineOut:
+    repo = SqlIncidentRepository(session)
+    incident = await repo.get(incident_id)
+    if incident is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="incidente no encontrado")
+    anomalies = await repo.anomalies_for(incident_id)
+    status_changes = await repo.status_changes_for(incident_id)
+    evidence_ids = sorted({eid for a in anomalies for eid in a.evidence_ids})
+    events = await SqlEventRepository(session).by_event_ids(evidence_ids)
+    # Ventana amplia alrededor del inicio: capta el despliegue sospechoso previo.
+    since = _aware(incident.started_at) - timedelta(hours=1)
+    until = (
+        _aware(incident.ended_at)
+        if incident.ended_at
+        else _aware(incident.started_at) + timedelta(hours=1)
+    )
+    deployment_repo = SqlDeploymentRepository(session)
+    deployments = await deployment_repo.for_services(incident.services, since, until)
+    entries = _timeline_entries(anomalies, events, deployments, status_changes)
+    return TimelineOut(incident_id=incident_id, entries=entries)
