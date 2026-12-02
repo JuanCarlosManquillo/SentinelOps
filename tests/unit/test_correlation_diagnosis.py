@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from sentinelops.correlation.correlator import correlate
 from sentinelops.diagnosis.rules import ErrorSpikeRule, RecentDeploymentRule, diagnose
-from sentinelops.domain.models import Deployment, IncidentStatus
+from sentinelops.domain.models import Deployment, IncidentStatus, ServiceDependencies
 from sentinelops.domain.ports import DiagnosisContext
 from tests.factories import T0, make_anomaly, make_event
 
@@ -28,6 +28,26 @@ class TestCorrelation:
         resolved = first.transition_to(IncidentStatus.RESOLVED)
         incidents = correlate([make_anomaly(minute=2)], [resolved])
         assert len(incidents) == 2
+
+
+class TestDependencyCorrelation:
+    DEPS = ServiceDependencies.from_map({"checkout": ["payments"]})
+
+    def test_related_services_join(self) -> None:
+        # payments cae y arrastra a checkout (que depende de el): un solo incidente.
+        anomalies = [make_anomaly("checkout", minute=0), make_anomaly("payments", minute=2)]
+        [incident] = correlate(anomalies, [], dependencies=self.DEPS)
+        assert incident.services == frozenset({"checkout", "payments"})
+
+    def test_unrelated_services_still_split(self) -> None:
+        # catalog no esta en el mapa: no se relaciona con checkout -> dos incidentes.
+        anomalies = [make_anomaly("checkout", minute=0), make_anomaly("catalog", minute=2)]
+        assert len(correlate(anomalies, [], dependencies=self.DEPS)) == 2
+
+    def test_related_but_distant_in_time_split(self) -> None:
+        # Relacionados pero lejos en el tiempo: siguen siendo incidentes distintos.
+        anomalies = [make_anomaly("checkout", minute=0), make_anomaly("payments", minute=30)]
+        assert len(correlate(anomalies, [], dependencies=self.DEPS)) == 2
 
 
 class TestDiagnosis:

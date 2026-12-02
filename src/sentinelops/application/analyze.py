@@ -6,12 +6,19 @@ Orquesta funciones puras; el worker se encarga de leer y guardar.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 from sentinelops.correlation.correlator import correlate
 from sentinelops.diagnosis.rules import diagnose
-from sentinelops.domain.models import Anomaly, Deployment, Event, Incident, TimeWindow
+from sentinelops.domain.models import (
+    Anomaly,
+    Deployment,
+    Event,
+    Incident,
+    ServiceDependencies,
+    TimeWindow,
+)
 from sentinelops.domain.ports import Detector, DiagnosisContext, DiagnosisRule
 
 
@@ -20,6 +27,7 @@ class Pipeline:
     detectors: Sequence[Detector]
     rules: Sequence[DiagnosisRule]
     correlation_gap: timedelta = timedelta(minutes=10)
+    dependencies: ServiceDependencies = field(default_factory=ServiceDependencies)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +49,9 @@ def analyze_window(
     if not anomalies:
         return WindowAnalysis(window, [], list(open_incidents))
 
-    incidents = correlate(anomalies, open_incidents, pipeline.correlation_gap)
+    incidents = correlate(
+        anomalies, open_incidents, pipeline.correlation_gap, pipeline.dependencies
+    )
     lookup = events_by_id if events_by_id is not None else {e.event_id: e for e in events}
     context = DiagnosisContext(deployments=deployments, events_by_id=lookup)
     diagnosed = [diagnose(i, context, pipeline.rules) for i in incidents]
