@@ -105,6 +105,19 @@ class HypothesisRow(Base):
     recommendation: Mapped[str] = mapped_column(Text, default="")
 
 
+class IncidentStatusChangeRow(Base):
+    __tablename__ = "incident_status_changes"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    incident_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("incidents.id", ondelete="CASCADE"), index=True
+    )
+    # from_status es nulo solo en el alta; en un PATCH siempre hay estado previo.
+    from_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(16))
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class ApiKeyRow(Base):
     __tablename__ = "api_keys"
 

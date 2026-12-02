@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import httpx
 
 from sentinelops.api.auth import generate_api_key, hash_api_key
-from sentinelops.persistence.models import HypothesisRow, IncidentRow
+from sentinelops.persistence.models import (
+    AnomalyRow,
+    DeploymentRow,
+    EventRow,
+    HypothesisRow,
+    IncidentRow,
+)
 from sentinelops.persistence.repositories import SqlApiKeyRepository
 from tests.integration.conftest import Keys
 
@@ -121,3 +127,77 @@ async def test_patch_invalid_transition_is_409(client: httpx.AsyncClient) -> Non
         f"{URL}/{incident_id}", json={"status": "open"}, headers={"X-API-Key": writer}
     )
     assert resp.status_code == 409
+
+
+async def _seed_incident_with_timeline(app: object) -> uuid.UUID:
+    # Incidente con un despliegue previo, una anomalia y su evento de evidencia.
+    incident_id = uuid.uuid4()
+    base = datetime(2026, 10, 1, 10, 0, tzinfo=UTC)
+    async with app.state.sessionmaker() as session:  # type: ignore[attr-defined]
+        session.add(
+            IncidentRow(
+                id=incident_id,
+                title="checkout",
+                status="open",
+                services=["checkout"],
+                started_at=base,
+                created_at=base,
+            )
+        )
+        session.add(
+            EventRow(
+                event_id="checkout-ev-1",
+                service="checkout",
+                kind="http_error",
+                severity=40,
+                occurred_at=base + timedelta(seconds=5),
+                message="GET /api returned 503",
+                attributes={"http.status_code": 503, "latency_ms": 1800.0},
+            )
+        )
+        session.add(
+            DeploymentRow(
+                service="checkout",
+                version="v2.4.1",
+                deployed_at=base - timedelta(minutes=3),
+            )
+        )
+        session.add(
+            AnomalyRow(
+                service="checkout",
+                detector="threshold",
+                signal="error_rate",
+                window_start=base,
+                window_end=base + timedelta(seconds=60),
+                score=5.0,
+                observed=0.7,
+                expected=0.02,
+                evidence_event_ids=["checkout-ev-1"],
+                incident_id=incident_id,
+            )
+        )
+        await session.commit()
+    return incident_id
+
+
+async def test_timeline_has_all_kinds_in_order(client: httpx.AsyncClient, keys: Keys) -> None:
+    app = client.app  # type: ignore[attr-defined]
+    incident_id = await _seed_incident_with_timeline(app)
+    writer = await _key(app, ["incidents:write"])
+    # Un cambio de estado para que tambien aparezca en la linea de tiempo.
+    await client.patch(
+        f"{URL}/{incident_id}", json={"status": "investigating"}, headers={"X-API-Key": writer}
+    )
+
+    resp = await client.get(f"{URL}/{incident_id}/timeline", headers={"X-API-Key": keys.reader})
+    assert resp.status_code == 200
+    body = resp.json()
+    kinds = {entry["kind"] for entry in body["entries"]}
+    assert {"event", "anomaly", "deployment", "status_change"} <= kinds
+    moments = [entry["at"] for entry in body["entries"]]
+    assert moments == sorted(moments)  # orden cronologico
+
+
+async def test_timeline_missing_is_404(client: httpx.AsyncClient, keys: Keys) -> None:
+    resp = await client.get(f"{URL}/{uuid.uuid4()}/timeline", headers={"X-API-Key": keys.reader})
+    assert resp.status_code == 404

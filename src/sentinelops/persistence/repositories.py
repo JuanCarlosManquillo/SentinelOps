@@ -29,6 +29,7 @@ from sentinelops.persistence.models import (
     EventRow,
     HypothesisRow,
     IncidentRow,
+    IncidentStatusChangeRow,
 )
 
 
@@ -91,6 +92,13 @@ class SqlEventRepository:
         stmt = select(func.max(EventRow.occurred_at))
         result: datetime | None = await self._session.scalar(stmt)
         return _as_utc(result)
+
+    async def by_event_ids(self, event_ids: Sequence[str]) -> list[Event]:
+        # Trae los eventos de evidencia de un incidente para la timeline (RF-09).
+        if not event_ids:
+            return []
+        stmt = select(EventRow).where(EventRow.event_id.in_(event_ids))
+        return [_to_domain(r) for r in (await self._session.scalars(stmt)).all()]
 
 
 def _to_domain(row: EventRow) -> Event:
@@ -199,6 +207,27 @@ class SqlDeploymentRepository:
             for r in rows
         ]
 
+    async def for_services(
+        self, services: Sequence[str], since: datetime, until: datetime
+    ) -> list[Deployment]:
+        # Despliegues de los servicios del incidente dentro de su ventana, para la timeline.
+        if not services:
+            return []
+        stmt = (
+            select(DeploymentRow)
+            .where(
+                DeploymentRow.service.in_(services),
+                DeploymentRow.deployed_at >= since,
+                DeploymentRow.deployed_at <= until,
+            )
+            .order_by(DeploymentRow.deployed_at)
+        )
+        rows = (await self._session.scalars(stmt)).all()
+        return [
+            Deployment(service=r.service, version=r.version, deployed_at=_utc(r.deployed_at))
+            for r in rows
+        ]
+
 
 class InMemoryDeploymentRepository:
     """Doble de prueba de DeploymentWriter, sin base de datos."""
@@ -286,6 +315,20 @@ class SqlIncidentRepository:
         )
         return list((await self._session.scalars(stmt)).all())
 
+    async def anomalies_for(self, incident_id: uuid.UUID) -> list[Anomaly]:
+        # Anomalias del incidente como dominio (fechas con zona) para la timeline (RF-09).
+        stmt = select(AnomalyRow).where(AnomalyRow.incident_id == incident_id)
+        return [_anomaly_to_domain(r) for r in (await self._session.scalars(stmt)).all()]
+
+    async def status_changes_for(self, incident_id: uuid.UUID) -> list[IncidentStatusChangeRow]:
+        # Cambios de estado en orden cronologico para la timeline (RF-09).
+        stmt = (
+            select(IncidentStatusChangeRow)
+            .where(IncidentStatusChangeRow.incident_id == incident_id)
+            .order_by(IncidentStatusChangeRow.changed_at)
+        )
+        return list((await self._session.scalars(stmt)).all())
+
     async def list(
         self,
         *,
@@ -319,6 +362,14 @@ class SqlIncidentRepository:
             row.ended_at = datetime.now(UTC)  # al resolver, marcamos el fin
         elif current is IncidentStatus.RESOLVED:
             row.ended_at = None  # reapertura: ya no tiene fin
+        # Dejamos rastro del cambio para la linea de tiempo (RF-09).
+        self._session.add(
+            IncidentStatusChangeRow(
+                incident_id=incident_id,
+                from_status=current.value,
+                to_status=new_status.value,
+            )
+        )
         await self._session.commit()
         return row
 
