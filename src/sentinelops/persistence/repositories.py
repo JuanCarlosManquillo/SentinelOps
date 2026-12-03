@@ -29,6 +29,7 @@ from sentinelops.persistence.models import (
     DeploymentRow,
     EvaluationRunRow,
     EventRow,
+    HypothesisFeedbackRow,
     HypothesisRow,
     IncidentRow,
     IncidentStatusChangeRow,
@@ -372,6 +373,24 @@ class SqlIncidentRepository:
                 to_status=new_status.value,
             )
         )
+        await self._session.commit()
+        return row
+
+    async def get_hypothesis(self, hypothesis_id: uuid.UUID) -> HypothesisRow | None:
+        return await self._session.get(HypothesisRow, hypothesis_id)
+
+    async def feedback_for(self, hypothesis_id: uuid.UUID) -> HypothesisFeedbackRow | None:
+        stmt = select(HypothesisFeedbackRow).where(
+            HypothesisFeedbackRow.hypothesis_id == hypothesis_id
+        )
+        return (await self._session.scalars(stmt)).first()
+
+    async def add_feedback(
+        self, hypothesis_id: uuid.UUID, verdict: str, author: str
+    ) -> HypothesisFeedbackRow:
+        # Una valoracion por hipotesis; el llamador comprueba antes que no exista (409).
+        row = HypothesisFeedbackRow(hypothesis_id=hypothesis_id, verdict=verdict, author=author)
+        self._session.add(row)
         await self._session.commit()
         return row
 

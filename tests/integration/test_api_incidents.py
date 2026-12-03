@@ -201,3 +201,82 @@ async def test_timeline_has_all_kinds_in_order(client: httpx.AsyncClient, keys: 
 async def test_timeline_missing_is_404(client: httpx.AsyncClient, keys: Keys) -> None:
     resp = await client.get(f"{URL}/{uuid.uuid4()}/timeline", headers={"X-API-Key": keys.reader})
     assert resp.status_code == 404
+
+
+async def _seed_incident_with_hypothesis(app: object) -> tuple[uuid.UUID, uuid.UUID]:
+    incident_id = uuid.uuid4()
+    hypothesis_id = uuid.uuid4()
+    base = datetime(2026, 10, 1, 10, 0, tzinfo=UTC)
+    async with app.state.sessionmaker() as session:  # type: ignore[attr-defined]
+        session.add(
+            IncidentRow(
+                id=incident_id,
+                title="checkout",
+                status="open",
+                services=["checkout"],
+                started_at=base,
+                created_at=base,
+            )
+        )
+        session.add(
+            HypothesisRow(
+                id=hypothesis_id,
+                incident_id=incident_id,
+                cause="Despliegue reciente",
+                confidence=0.86,
+                evidence=["deployment:checkout:v2.4.1"],
+                rule="recent_deployment",
+                recommendation="revertir",
+            )
+        )
+        await session.commit()
+    return incident_id, hypothesis_id
+
+
+async def test_feedback_created_201(client: httpx.AsyncClient) -> None:
+    app = client.app  # type: ignore[attr-defined]
+    incident_id, hypothesis_id = await _seed_incident_with_hypothesis(app)
+    writer = await _key(app, ["incidents:write"])
+    resp = await client.post(
+        f"{URL}/{incident_id}/hypotheses/{hypothesis_id}/feedback",
+        json={"verdict": "correct", "author": "ana"},
+        headers={"X-API-Key": writer},
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["verdict"] == "correct"
+    assert body["author"] == "ana"
+
+
+async def test_feedback_duplicate_is_409(client: httpx.AsyncClient) -> None:
+    app = client.app  # type: ignore[attr-defined]
+    incident_id, hypothesis_id = await _seed_incident_with_hypothesis(app)
+    writer = await _key(app, ["incidents:write"])
+    url = f"{URL}/{incident_id}/hypotheses/{hypothesis_id}/feedback"
+    payload = {"verdict": "incorrect", "author": "ana"}
+    assert (await client.post(url, json=payload, headers={"X-API-Key": writer})).status_code == 201
+    # Segunda valoracion de la misma hipotesis -> 409.
+    assert (await client.post(url, json=payload, headers={"X-API-Key": writer})).status_code == 409
+
+
+async def test_feedback_unknown_hypothesis_is_404(client: httpx.AsyncClient) -> None:
+    app = client.app  # type: ignore[attr-defined]
+    incident_id, _ = await _seed_incident_with_hypothesis(app)
+    writer = await _key(app, ["incidents:write"])
+    resp = await client.post(
+        f"{URL}/{incident_id}/hypotheses/{uuid.uuid4()}/feedback",
+        json={"verdict": "correct", "author": "ana"},
+        headers={"X-API-Key": writer},
+    )
+    assert resp.status_code == 404
+
+
+async def test_feedback_requires_write_scope(client: httpx.AsyncClient, keys: Keys) -> None:
+    app = client.app  # type: ignore[attr-defined]
+    incident_id, hypothesis_id = await _seed_incident_with_hypothesis(app)
+    resp = await client.post(
+        f"{URL}/{incident_id}/hypotheses/{hypothesis_id}/feedback",
+        json={"verdict": "correct", "author": "ana"},
+        headers={"X-API-Key": keys.reader},  # solo tiene incidents:read
+    )
+    assert resp.status_code == 403

@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sentinelops.api.auth import Principal, require_scope
 from sentinelops.api.dependencies import get_session
 from sentinelops.api.schemas import (
+    FeedbackIn,
+    FeedbackOut,
     HypothesisOut,
     IncidentListOut,
     IncidentOut,
@@ -239,3 +241,42 @@ async def get_timeline(
     deployments = await deployment_repo.for_services(incident.services, since, until)
     entries = _timeline_entries(anomalies, events, deployments, status_changes)
     return TimelineOut(incident_id=incident_id, entries=entries)
+
+
+@router.post(
+    "/{incident_id}/hypotheses/{hypothesis_id}/feedback",
+    response_model=FeedbackOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Valorar una hipotesis",
+    description="El operador marca una hipotesis como correcta o incorrecta. "
+    "Una sola valoracion por hipotesis: repetir devuelve 409 (RF-13).",
+    responses={
+        401: {},
+        403: {},
+        404: {"description": "No existe el incidente o la hipotesis."},
+        409: {"description": "La hipotesis ya tiene una valoracion."},
+    },
+)
+async def add_feedback(
+    incident_id: uuid.UUID,
+    hypothesis_id: uuid.UUID,
+    body: FeedbackIn,
+    principal: Annotated[Principal, Depends(require_scope("incidents:write"))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> FeedbackOut:
+    repo = SqlIncidentRepository(session)
+    if await repo.get(incident_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="incidente no encontrado")
+    hypothesis = await repo.get_hypothesis(hypothesis_id)
+    if hypothesis is None or hypothesis.incident_id != incident_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="hipotesis no encontrada")
+    if await repo.feedback_for(hypothesis_id) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="la hipotesis ya fue valorada")
+    row = await repo.add_feedback(hypothesis_id, body.verdict, body.author)
+    return FeedbackOut(
+        id=row.id,
+        hypothesis_id=row.hypothesis_id,
+        verdict=row.verdict,
+        author=row.author,
+        created_at=row.created_at,
+    )

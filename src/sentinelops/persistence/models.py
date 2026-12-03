@@ -105,6 +105,22 @@ class HypothesisRow(Base):
     recommendation: Mapped[str] = mapped_column(Text, default="")
 
 
+class HypothesisFeedbackRow(Base):
+    __tablename__ = "hypothesis_feedback"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    hypothesis_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("hypotheses.id", ondelete="CASCADE")
+    )
+    # Veredicto del operador: la hipotesis era correcta o incorrecta (RF-13).
+    verdict: Mapped[str] = mapped_column(String(16))
+    author: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    # Una sola valoracion por hipotesis: un segundo intento devuelve 409.
+    __table_args__ = (Index("ux_hypothesis_feedback_hypothesis", "hypothesis_id", unique=True),)
+
+
 class IncidentStatusChangeRow(Base):
     __tablename__ = "incident_status_changes"
 

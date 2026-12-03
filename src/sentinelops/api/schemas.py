@@ -168,3 +168,20 @@ class TimelineEntryOut(BaseModel):
 class TimelineOut(BaseModel):
     incident_id: uuid.UUID
     entries: list[TimelineEntryOut]
+
+
+class FeedbackIn(BaseModel):
+    """Valoracion del operador sobre una hipotesis (RF-13)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    verdict: Literal["correct", "incorrect"]
+    author: str = Field(min_length=1, max_length=100)
+
+
+class FeedbackOut(BaseModel):
+    id: uuid.UUID
+    hypothesis_id: uuid.UUID
+    verdict: str
+    author: str
+    created_at: datetime
