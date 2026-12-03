@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.dialects import postgresql, sqlite
@@ -26,6 +27,7 @@ from sentinelops.persistence.models import (
     ApiKeyRow,
     CheckpointRow,
     DeploymentRow,
+    EvaluationRunRow,
     EventRow,
     HypothesisRow,
     IncidentRow,
@@ -456,3 +458,16 @@ class SqlIncidentRepository:
                     recommendation=hypothesis.recommendation,
                 )
             )
+
+
+class SqlEvaluationRepository:
+    """Guarda las corridas de evaluacion: semilla, configuracion y metricas (RF-14)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def add(self, seed: int, config: dict[str, Any], metrics: dict[str, Any]) -> uuid.UUID:
+        row = EvaluationRunRow(seed=seed, config=config, metrics=metrics)
+        self._session.add(row)
+        await self._session.commit()
+        return row.id
