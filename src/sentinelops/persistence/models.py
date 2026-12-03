@@ -139,3 +139,14 @@ class CheckpointRow(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class EvaluationRunRow(Base):
+    __tablename__ = "evaluation_runs"
+
+    # Una fila por semilla evaluada: guarda semilla, configuracion y metricas (RF-14).
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    seed: Mapped[int] = mapped_column()
+    config: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    metrics: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
