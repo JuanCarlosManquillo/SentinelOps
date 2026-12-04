@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sentinelops import __version__
 from sentinelops.api.errors import register_error_handlers
 from sentinelops.api.middleware import BodySizeLimitMiddleware, SecurityHeadersMiddleware
-from sentinelops.api.routes import deployments, events, health, incidents
+from sentinelops.api.routes import deployments, events, health, incidents, otlp
 from sentinelops.config import Settings, get_settings
 from sentinelops.persistence.database import build_engine, build_sessionmaker, create_schema
 
@@ -36,6 +36,10 @@ TAGS_METADATA = [
     {
         "name": "incidents",
         "description": "Consulta y gestion de incidentes. Scope: incidents:read / incidents:write.",
+    },
+    {
+        "name": "otlp",
+        "description": "Recepcion de telemetria OpenTelemetry (OTLP). Scope: events:write.",
     },
 ]
 
@@ -84,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Se añade el router de despliegues con el fin de registrar un despliegue a traves de la API
     app.include_router(deployments.router)
     app.include_router(incidents.router)
+    app.include_router(otlp.router)
     return app
 
 

@@ -40,6 +40,9 @@ otel = [
     "opentelemetry-exporter-otlp>=1.26",
     "opentelemetry-instrumentation-fastapi>=0.47b0",
 ]
+load = [
+    "locust>=2.0",
+]
 
 [project.scripts]
 sentinelops-worker = "sentinelops.worker:main"
