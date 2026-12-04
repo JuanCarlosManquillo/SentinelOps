@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
 dependencies = [
-    "fastapi>=0.115",
+    "fastapi>=0.146",
     "uvicorn[standard]>=0.30",
     "pydantic>=2.8",
     "pydantic-settings>=2.4",
@@ -39,6 +39,9 @@ otel = [
     "opentelemetry-sdk>=1.26",
     "opentelemetry-exporter-otlp>=1.26",
     "opentelemetry-instrumentation-fastapi>=0.47b0",
+]
+load = [
+    "locust>=2.0",
 ]
 
 [project.scripts]

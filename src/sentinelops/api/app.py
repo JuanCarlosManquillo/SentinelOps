@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, MutableMapping
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sentinelops import __version__
 from sentinelops.api.errors import register_error_handlers
 from sentinelops.api.middleware import BodySizeLimitMiddleware, SecurityHeadersMiddleware
-from sentinelops.api.routes import deployments, events, health, incidents
+from sentinelops.api.routes import deployments, events, health, incidents, otlp
 from sentinelops.config import Settings, get_settings
 from sentinelops.persistence.database import build_engine, build_sessionmaker, create_schema
 
@@ -37,7 +38,18 @@ TAGS_METADATA = [
         "name": "incidents",
         "description": "Consulta y gestion de incidentes. Scope: incidents:read / incidents:write.",
     },
+    {
+        "name": "otlp",
+        "description": "Recepcion de telemetria OpenTelemetry (OTLP). Scope: events:write.",
+    },
 ]
+
+
+def _skip_fastapi_telemetry(scope: MutableMapping[str, Any]) -> bool:
+    # Apagamos la telemetria automatica de FastAPI: su integracion con OpenTelemetry
+    # es fragil entre versiones (get_logger cambio de firma y rompia la CI) y no la usamos.
+    # La telemetria que nos interesa entra por nuestro propio receptor OTLP (RF-16).
+    return True
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -64,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url=None if is_prod else "/docs",
         redoc_url=None,
         openapi_url=None if is_prod else "/openapi.json",
+        telemetry={"exclude": _skip_fastapi_telemetry},
     )
     app.state.settings = settings
 
@@ -84,6 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Se añade el router de despliegues con el fin de registrar un despliegue a traves de la API
     app.include_router(deployments.router)
     app.include_router(incidents.router)
+    app.include_router(otlp.router)
     return app
 
 
