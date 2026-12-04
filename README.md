@@ -29,7 +29,7 @@ trabajo de detective:
 La recepción es inmediata (responde al toque); el análisis corre aparte, en un **worker**,
 así la entrada de datos nunca se frena.
 
-## 📥 Importante: ¿cómo le llegan los datos?
+##  Importante: ¿cómo le llegan los datos?
 
 SentinelOps **no "entra" a una web a leer sus logs** (eso necesitaría acceso a sus
 servidores). Es un **receptor**: la aplicación que vigilas (o un agente) le **envía** su
@@ -45,7 +45,7 @@ python scripts/probe_url.py https://tu-sitio.com --times 90 --api-key <clave>
 > Si el sitio está sano (todo 200, rápido), no habrá incidentes: no hay nada malo que
 > detectar. Los incidentes aparecen cuando el sitio falla o se pone lento.
 
-## 🚀 Pruébalo en 2 minutos
+##  Pruébalo en 2 minutos
 
 ```bash
 # 1) Instalar
