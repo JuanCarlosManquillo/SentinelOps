@@ -1,84 +1,148 @@
 # SentinelOps
 
-Diagnóstico de incidentes con evidencias. Recibe logs y métricas, detecta anomalías,
-agrupa los eventos relacionados en incidentes y propone causas candidatas que apuntan
-a eventos concretos. Mide si sus diagnósticos aciertan contra un dataset con incidentes
-conocidos.
+**Un "detective de guardia" para tus servicios.** Cuando una aplicación empieza a fallar
+(errores, lentitud), SentinelOps se da cuenta, junta las señales relacionadas en un solo
+**incidente**, propone **causas probables con evidencias** y te lo explica en lenguaje claro.
 
-> **Estado: versión base (semana 0).** Ingesta segura, detector por umbral, correlación y
-> diagnóstico mínimos con pruebas.
-> hasta entonces este README no afirma ninguna precision.
+## ¿Qué problema resuelve?
 
-## Arranque rápido
+Cuando algo se rompe en producción, el equipo suele ahogarse en miles de logs y alertas
+sueltas. Cuesta ver *qué pasó*, *desde cuándo* y *por qué*. SentinelOps automatiza ese
+trabajo de detective:
+
+- **Detecta** cuándo un servicio se sale de lo normal (muchos errores o latencia alta).
+- **Agrupa** las señales relacionadas en un incidente (en vez de 500 alertas, uno solo).
+- **Diagnostica** causas probables —p. ej. "un despliegue reciente"— **siempre apuntando a
+  eventos concretos** como prueba. Nunca inventa.
+- **Explica** el incidente en un párrafo entendible y arma su **línea de tiempo**.
+- **Se autoevalúa**: mide su propia precisión contra incidentes conocidos, para que las
+  cifras sean honestas.
+
+## ¿Cómo funciona? (en 4 pasos)
+
+```
+1. Recibe eventos   →   2. Detecta anomalías   →   3. Las agrupa en     →   4. Diagnostica y
+   (logs, latencias,       por ventanas de            incidentes             explica con
+    errores HTTP)          tiempo                      relacionados           evidencias
+```
+
+La recepción es inmediata (responde al toque); el análisis corre aparte, en un **worker**,
+así la entrada de datos nunca se frena.
+
+## 📥 Importante: ¿cómo le llegan los datos?
+
+SentinelOps **no "entra" a una web a leer sus logs** (eso necesitaría acceso a sus
+servidores). Es un **receptor**: la aplicación que vigilas (o un agente) le **envía** su
+telemetría a `POST /api/v1/events` (o vía OpenTelemetry a `/api/v1/otlp/logs`).
+
+Para probarlo contra una **página real desde afuera**, incluimos una **sonda** que mide una
+URL (su código HTTP y su latencia) y manda esos datos como eventos:
 
 ```bash
-# Sin Docker: pruebas y demo
-python -m venv .venv && source .venv/bin/activate
+python scripts/probe_url.py https://tu-sitio.com --times 90 --api-key <clave>
+```
+
+> Si el sitio está sano (todo 200, rápido), no habrá incidentes: no hay nada malo que
+> detectar. Los incidentes aparecen cuando el sitio falla o se pone lento.
+
+## 🚀 Pruébalo en 2 minutos
+
+```bash
+# 1) Instalar
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-pytest                                   # unitarias, integración (SQLite) y humo de evaluación
-python -m sentinelops.worker --demo      # pipeline completo sobre datos sintéticos
 
-# Con Docker: API + PostgreSQL
-cp .env.example .env                      # cambia POSTGRES_PASSWORD
-docker compose up --build -d
-docker compose exec api python scripts/create_api_key.py --name demo --scopes events:write
-# Swagger UI: http://127.0.0.1:8000/docs
+# 2) Ver el sistema completo sobre datos de ejemplo (detecta 3 incidentes con sus causas)
+python -m sentinelops.worker --demo
+
+# 3) Ver el informe de autoevaluación (precisión, recall, acierto de causa...)
+python scripts/run_evaluation.py --seeds 10
 ```
 
-Enviar eventos:
+Con la API y base de datos reales (Docker):
 
 ```bash
-curl -X POST http://127.0.0.1:8000/api/v1/events \
-  -H "X-API-Key: so_..." -H "Content-Type: application/json" \
-  -d '{"events":[{"event_id":"checkout-1","service":"checkout","kind":"http_error",
-       "severity":"error","occurred_at":"2026-10-17T10:00:01Z",
-       "attributes":{"http.status_code":503,"latency_ms":1840}}]}'
+cp .env.example .env                 # define un POSTGRES_PASSWORD
+docker compose up --build -d
+# crear una clave de acceso:
+docker compose exec api python scripts/create_api_key.py --name demo \
+    --scopes events:write incidents:read incidents:write
+# explorar y probar todo desde el navegador:
+#   http://127.0.0.1:8000/docs
 ```
 
-## Arquitectura
+Flujo para ver incidentes reales por la API: **enviar eventos** (con la sonda o `POST
+/events`) → **correr el worker** (`sentinelops-worker`) → consultar `GET /api/v1/incidents`,
+su `/timeline` y su `/explanation`.
 
-Monolito modular con arquitectura hexagonal: el dominio no importa FastAPI ni SQLAlchemy
-(lo verifica `import-linter` en CI). La API solo valida y persiste; el análisis corre en
-un worker por ventanas.
+## La API (resumen)
+
+| Endpoint | Para qué |
+| --- | --- |
+| `POST /api/v1/events` | Enviar eventos (logs, métricas, errores HTTP) |
+| `POST /api/v1/otlp/logs` | Enviar telemetría en formato OpenTelemetry |
+| `POST /api/v1/deployments` | Registrar un despliegue (ayuda al diagnóstico) |
+| `GET /api/v1/incidents` | Listar incidentes (con filtros y paginación) |
+| `GET /api/v1/incidents/{id}` | Detalle de un incidente con sus hipótesis |
+| `GET /api/v1/incidents/{id}/timeline` | Su línea de tiempo (eventos, anomalías, despliegues, cambios de estado) |
+| `GET /api/v1/incidents/{id}/explanation` | Explicación en texto (determinista; LLM opcional) |
+| `PATCH /api/v1/incidents/{id}` | Cambiar su estado (abierto → investigando → resuelto) |
+| `POST .../hypotheses/{id}/feedback` | El operador marca una hipótesis como acertada o no |
+
+Todas las rutas de datos piden la cabecera `X-API-Key`.
+
+## Arquitectura (para quien programa)
+
+Monolito modular con **arquitectura hexagonal**: el dominio no depende de FastAPI ni de la
+base de datos (lo verifica `import-linter` en CI). La API solo valida y guarda; el análisis
+corre en un worker por ventanas de tiempo.
 
 ```
 src/sentinelops/
 ├── domain/        entidades inmutables, objetos valor, puertos (Protocol)
-├── detection/     detectores (Strategy), funciones puras
-├── correlation/   agrupación de anomalías en incidentes
+├── detection/     detectores de anomalías (umbral, z-score robusto, EWMA)
+├── correlation/   agrupación de anomalías en incidentes (incluye dependencias)
 ├── diagnosis/     reglas de hipótesis con evidencias
+├── evaluation/    métricas de precisión/recall sobre datos etiquetados
+├── explanation/   redacción del incidente (determinista + LLM opcional)
 ├── application/   casos de uso: ingest, analyze
-├── ingestion/     generador sintético y redacción de secretos
+├── ingestion/     generador sintético, redacción de secretos, receptor OTLP
 ├── persistence/   modelos y repositorios SQLAlchemy
 ├── api/           FastAPI: rutas, esquemas, auth, errores, middleware
 ├── bootstrap.py   composición de dependencias
 └── worker.py      análisis por ventanas
 ```
 
-El diseño completo (requisitos, diagramas, seguridad, escalabilidad y plan semanal) está
-en el documento de arquitectura. Las decisiones se registran en `docs/adr/`.
+**Stack:** Python 3.12 · FastAPI · Pydantic v2 · SQLAlchemy 2 (async) · PostgreSQL 16 ·
+Alembic · Docker. El diseño completo y las decisiones (ADR) están en `docs/`.
 
-## Seguridad implementada
+## Seguridad
 
 | Control | Dónde |
 | --- | --- |
-| API key por cliente, guardada como SHA-256, con scopes (401/403) | `api/auth.py` |
-| Esquema estricto: campos desconocidos y fechas sin zona → 422 | `api/schemas.py` |
-| Límite de 500 eventos y de tamaño de cuerpo → 413 | `api/schemas.py`, `api/middleware.py` |
-| Rechazo de marcas de tiempo futuras (> 5 min) o antiguas (> 7 días) | `application/ingest.py` |
-| Redacción de secretos antes de persistir | `ingestion/redaction.py` |
+| API key por cliente (SHA-256) con scopes (401/403) | `api/auth.py` |
+| Esquema estricto: campos desconocidos o fechas sin zona → 422 | `api/schemas.py` |
+| Límite de 500 eventos y de tamaño de cuerpo → 413 | `api/middleware.py` |
+| Rechazo de fechas futuras (> 5 min) o muy antiguas (> 7 días) | `application/ingest.py` |
+| Redacción de secretos antes de guardar | `ingestion/redaction.py` |
 | Ingesta idempotente por `event_id` | `persistence/repositories.py` |
-| Errores RFC 9457 sin trazas ni valores de entrada | `api/errors.py` |
-| Cabeceras de seguridad y `X-Request-ID` | `api/middleware.py` |
-| Contenedor sin root, multi-stage, sistema de archivos de solo lectura | `Dockerfile`, `compose.yaml` |
+| Errores RFC 9457 sin filtrar datos ni trazas | `api/errors.py` |
+| Contenedor sin root, multi-stage, solo lectura | `Dockerfile`, `compose.yaml` |
 
 ## Calidad
 
-`ruff`, `mypy --strict`, `bandit`, `pip-audit`, `gitleaks` e `import-linter` en CI.
+`ruff`, `mypy --strict`, `bandit`, `pip-audit`, `gitleaks` e `import-linter`, con cobertura
+de ramas ≥ 80 %, todo en CI (GitHub Actions).
 
-## Limitaciones conocidas
+## Estado y limitaciones
 
-- Datos sintéticos: más limpios que los reales.
-- La latencia anómala se detecta, pero aún no hay regla de diagnóstico para saturación (semana 3).
-- Las pruebas de integración usan SQLite; PostgreSQL real con testcontainers llega en la semana 1.
+Funcionalidad completa (ingesta, detección estadística, correlación con dependencias,
+diagnóstico, timeline, evaluación, feedback del operador, receptor OTLP y explicación con
+LLM opcional). Pendientes honestos:
+
+- Los **datos sintéticos** son más limpios que los reales.
+- El **LLM** de explicaciones va **apagado por defecto** (necesita un modelo local como
+  Ollama); sin él se usa la redacción determinista.
+- Las **trazas OpenTelemetry** propias del servicio y las **pruebas de carga** quedan como
+  mejora: hay esqueleto, pero el rendimiento aún no se ha medido formalmente.
 - Un solo inquilino; sin rotación automática de claves.
