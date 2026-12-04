@@ -11,8 +11,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sentinelops.api.auth import Principal, require_scope
-from sentinelops.api.dependencies import get_session
+from sentinelops.api.dependencies import get_session, get_settings_dep
 from sentinelops.api.schemas import (
+    ExplanationOut,
     FeedbackIn,
     FeedbackOut,
     HypothesisOut,
@@ -23,6 +24,8 @@ from sentinelops.api.schemas import (
     TimelineEntryOut,
     TimelineOut,
 )
+from sentinelops.bootstrap import build_explainer
+from sentinelops.config import Settings
 from sentinelops.domain.models import Anomaly, Deployment, Event
 from sentinelops.persistence.models import HypothesisRow, IncidentRow, IncidentStatusChangeRow
 from sentinelops.persistence.repositories import (
@@ -279,4 +282,28 @@ async def add_feedback(
         verdict=row.verdict,
         author=row.author,
         created_at=row.created_at,
+    )
+
+
+@router.get(
+    "/{incident_id}/explanation",
+    response_model=ExplanationOut,
+    summary="Explicacion del incidente",
+    description="Redacta la explicacion a partir de las hipotesis ya diagnosticadas. "
+    "Usa un LLM local solo si esta habilitado; si no, una redaccion determinista (RF-18).",
+    responses={401: {}, 403: {}, 404: {"description": "No existe el incidente."}},
+)
+async def get_explanation(
+    incident_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_scope("incidents:read"))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+) -> ExplanationOut:
+    repo = SqlIncidentRepository(session)
+    incident = await repo.domain_incident(incident_id)
+    if incident is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="incidente no encontrado")
+    explanation = await build_explainer(settings).explain(incident)
+    return ExplanationOut(
+        incident_id=incident_id, text=explanation.text, generated_by=explanation.source
     )

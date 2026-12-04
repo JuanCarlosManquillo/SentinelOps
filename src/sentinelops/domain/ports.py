@@ -14,6 +14,7 @@ from sentinelops.domain.models import (
     Anomaly,
     Deployment,
     Event,
+    Explanation,
     Hypothesis,
     Incident,
     ServiceDependencies,
@@ -61,3 +62,9 @@ class DiagnosisRule(Protocol):
     def name(self) -> str: ...
 
     def evaluate(self, incident: Incident, context: DiagnosisContext) -> Hypothesis | None: ...
+
+
+class Explainer(Protocol):
+    """Redacta la explicacion de un incidente a partir de lo que ya se diagnostico (RF-18)."""
+
+    async def explain(self, incident: Incident) -> Explanation: ...

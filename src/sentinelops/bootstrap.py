@@ -15,6 +15,9 @@ from sentinelops.diagnosis.rules import (
     SaturationRule,
 )
 from sentinelops.domain.models import ServiceDependencies
+from sentinelops.domain.ports import Explainer
+from sentinelops.explanation.llm import LlmExplainer, OllamaClient
+from sentinelops.explanation.template import TemplateExplainer
 
 
 def build_pipeline(settings: Settings) -> Pipeline:
@@ -44,3 +47,16 @@ def build_pipeline(settings: Settings) -> Pipeline:
         correlation_gap=timedelta(seconds=settings.correlation_gap_seconds),
         dependencies=ServiceDependencies.from_map(settings.service_dependencies),
     )
+
+
+def build_explainer(settings: Settings) -> Explainer:
+    """Arma el explicador: determinista por defecto; con LLM solo si esta encendido (RF-18)."""
+    template = TemplateExplainer()
+    if not settings.llm_enabled:
+        return template
+    client = OllamaClient(
+        base_url=settings.llm_base_url,
+        model=settings.llm_model,
+        timeout=settings.llm_timeout_seconds,
+    )
+    return LlmExplainer(client=client, fallback=template)

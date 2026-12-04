@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     # con SENTINELOPS_SERVICE_DEPENDENCIES (JSON), p. ej. {"checkout": ["payments"]}.
     service_dependencies: dict[str, list[str]] = {}
 
+    # Explicaciones con LLM local (RF-18): apagado por defecto; nunca inventa, solo redacta.
+    llm_enabled: bool = False
+    llm_model: str = "llama3"
+    llm_base_url: str = "http://localhost:11434"
+    llm_timeout_seconds: int = 30
+
     # CORS cerrado por defecto
     cors_origins: list[str] = []
 

@@ -185,3 +185,9 @@ class FeedbackOut(BaseModel):
     verdict: str
     author: str
     created_at: datetime
+
+
+class ExplanationOut(BaseModel):
+    incident_id: uuid.UUID
+    text: str
+    generated_by: str  # "rules" (determinista) o "llm"
