@@ -280,3 +280,18 @@ async def test_feedback_requires_write_scope(client: httpx.AsyncClient, keys: Ke
         headers={"X-API-Key": keys.reader},  # solo tiene incidents:read
     )
     assert resp.status_code == 403
+
+
+async def test_explanation_is_deterministic(client: httpx.AsyncClient, keys: Keys) -> None:
+    app = client.app  # type: ignore[attr-defined]
+    incident_id, _ = await _seed_incident_with_hypothesis(app)
+    resp = await client.get(f"{URL}/{incident_id}/explanation", headers={"X-API-Key": keys.reader})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["generated_by"] == "rules"  # el LLM esta apagado por defecto
+    assert "Despliegue reciente" in body["text"]  # reformula la hipotesis sembrada
+
+
+async def test_explanation_missing_is_404(client: httpx.AsyncClient, keys: Keys) -> None:
+    resp = await client.get(f"{URL}/{uuid.uuid4()}/explanation", headers={"X-API-Key": keys.reader})
+    assert resp.status_code == 404

@@ -13,9 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from sentinelops.domain.models import (
     Anomaly,
+    Confidence,
     Deployment,
     Event,
     EventKind,
+    Hypothesis,
     Incident,
     IncidentStatus,
     Severity,
@@ -375,6 +377,29 @@ class SqlIncidentRepository:
         )
         await self._session.commit()
         return row
+
+    async def domain_incident(self, incident_id: uuid.UUID) -> Incident | None:
+        # Reconstruye el incidente de dominio (anomalias + hipotesis) para explicarlo (RF-18).
+        row = await self._session.get(IncidentRow, incident_id)
+        if row is None:
+            return None
+        anomalies = await self._anomalies_of(incident_id)
+        hypotheses = tuple(
+            Hypothesis(
+                cause=h.cause,
+                confidence=Confidence(h.confidence),
+                evidence=tuple(h.evidence),
+                rule=h.rule,
+                recommendation=h.recommendation,
+            )
+            for h in await self.hypotheses_for(incident_id)
+        )
+        return Incident(
+            id=row.id,
+            status=IncidentStatus(row.status),
+            anomalies=tuple(anomalies),
+            hypotheses=hypotheses,
+        )
 
     async def get_hypothesis(self, hypothesis_id: uuid.UUID) -> HypothesisRow | None:
         return await self._session.get(HypothesisRow, hypothesis_id)

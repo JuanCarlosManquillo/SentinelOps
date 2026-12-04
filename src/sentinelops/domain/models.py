@@ -169,6 +169,17 @@ class Hypothesis:
             raise InvalidValue("una hipótesis necesita al menos una evidencia")
 
 
+@dataclass(frozen=True, slots=True)
+class Explanation:
+    """Texto explicativo de un incidente y de donde salio (RF-18).
+
+    source "rules" = redaccion determinista; "llm" = redactado por un modelo local.
+    """
+
+    text: str
+    source: str
+
+
 class IncidentStatus(StrEnum):
     OPEN = "open"
     INVESTIGATING = "investigating"
