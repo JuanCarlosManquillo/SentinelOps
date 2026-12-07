@@ -1,0 +1,14 @@
+<header class="topbar">
+  <a class="brand" routerLink="/incidents">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <span class="brand-name">SentinelOps</span>
+    <span class="brand-sub">consola</span>
+  </a>
+  @if (session.isAuthenticated()) {
+    <button type="button" (click)="logout()">Salir</button>
+  }
+</header>
+
+<main class="content">
+  <router-outlet />
+</main>

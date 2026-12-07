@@ -121,6 +121,7 @@ class HealthOut(BaseModel):
 
 
 class HypothesisOut(BaseModel):
+    id: uuid.UUID
     cause: str
     confidence: float
     rule: str
@@ -191,3 +192,19 @@ class ExplanationOut(BaseModel):
     incident_id: uuid.UUID
     text: str
     generated_by: str  # "rules" (determinista) o "llm"
+
+
+class ProbeIn(BaseModel):
+    """Peticion para monitorear una URL desde el servidor (demo)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    url: str = Field(min_length=1, max_length=2048)
+    samples: int = Field(default=75, ge=10, le=300)
+    interval_seconds: float = Field(default=1.0, ge=0.1, le=5.0)
+
+
+class ProbeOut(BaseModel):
+    accepted: bool
+    service: str
+    samples: int
