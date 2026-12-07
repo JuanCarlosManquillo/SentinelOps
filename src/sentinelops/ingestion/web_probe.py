@@ -17,7 +17,9 @@ import httpx
 
 from sentinelops.domain.models import Event, EventKind, Severity
 
-_PRIVATE_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}  # noqa: S104
+# "localhost" es el unico nombre (no-IP) que bloqueamos; las IP internas las detecta
+# ipaddress por sus propiedades (loopback, privada, enlace-local, no especificada 0.0.0.0...).
+_PRIVATE_HOSTNAMES = {"localhost"}
 
 
 def is_public_http_url(url: str) -> bool:
@@ -26,13 +28,15 @@ def is_public_http_url(url: str) -> bool:
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return False
     host = parsed.hostname.lower()
-    if host in _PRIVATE_HOSTS:
+    if host in _PRIVATE_HOSTNAMES:
         return False
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return True  # es un nombre de dominio, no una IP interna: lo aceptamos
-    return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved)
+    return not (
+        ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_unspecified
+    )
 
 
 def service_name(url: str) -> str:
