@@ -24,6 +24,7 @@ def test_accepts_public_http_urls(url: str) -> None:
     [
         "http://localhost:8000",
         "http://127.0.0.1",
+        "http://0.0.0.0",
         "http://10.0.0.5",
         "http://192.168.1.1",
         "http://169.254.169.254",  # metadata de nube: tipico objetivo SSRF
