@@ -129,16 +129,36 @@ async def _run_continuous() -> None:
         await engine.dispose()
 
 
+async def _run_once() -> int:
+    """Procesa las ventanas pendientes una sola vez y termina (util para demos y cron)."""
+    settings = get_settings()
+    pipeline = build_pipeline(settings)
+    engine = build_engine(settings.database_url.get_secret_value())
+    sessionmaker = build_sessionmaker(engine)
+    try:
+        async with sessionmaker() as session:
+            return await analyze_pending(session, pipeline, settings.window_seconds)
+    finally:
+        await engine.dispose()
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="sentinelops-worker")
     parser.add_argument("--demo", action="store_true", help="analiza un dataset sintético")
+    parser.add_argument("--once", action="store_true", help="procesa lo pendiente una vez y sale")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.demo:
         _print(run_demo(args.seed))
         return
-    raise SystemExit(_run_continuous())
+    if args.once:
+        # Antes aqui se hacia `raise SystemExit(_run_continuous())`, que NO ejecutaba la
+        # corrutina (quedaba sin await). Ahora se corre de verdad con asyncio.run.
+        processed = asyncio.run(_run_once())
+        logger.info("procesadas %d ventanas", processed)
+        return
+    asyncio.run(_run_continuous())
 
 
 if __name__ == "__main__":

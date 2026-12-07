@@ -46,6 +46,7 @@ def _to_out(row: IncidentRow, hypotheses: list[HypothesisRow]) -> IncidentOut:
         ended_at=row.ended_at,
         hypotheses=[
             HypothesisOut(
+                id=h.id,
                 cause=h.cause,
                 confidence=h.confidence,
                 rule=h.rule,

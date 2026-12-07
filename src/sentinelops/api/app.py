@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sentinelops import __version__
 from sentinelops.api.errors import register_error_handlers
 from sentinelops.api.middleware import BodySizeLimitMiddleware, SecurityHeadersMiddleware
-from sentinelops.api.routes import deployments, events, health, incidents, otlp
+from sentinelops.api.routes import deployments, events, health, incidents, otlp, probe
 from sentinelops.config import Settings, get_settings
 from sentinelops.persistence.database import build_engine, build_sessionmaker, create_schema
 
@@ -41,6 +41,10 @@ TAGS_METADATA = [
     {
         "name": "otlp",
         "description": "Recepcion de telemetria OpenTelemetry (OTLP). Scope: events:write.",
+    },
+    {
+        "name": "probe",
+        "description": "Monitorea una URL publica desde el servidor. Scope: events:write.",
     },
 ]
 
@@ -98,6 +102,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(deployments.router)
     app.include_router(incidents.router)
     app.include_router(otlp.router)
+    app.include_router(probe.router)
     return app
 
 
